@@ -30,6 +30,10 @@ def promo_dict(p: Promo) -> dict:
         "bucket": p.store.bucket,
         "cities": p.store.cities or ["Вся Россия"],
         "source": p.source,
+        "audience": p.audience,
+        # Сеть отдаёт name=домен, русское название бренда — только в описании.
+        # Нужно, чтобы поиск «Ситилинк» находил citilink.ru.
+        "hint": (p.store.description or "")[:90],
         "used_7d": p.used_7d,
         "clicks": p.clicks,
         "copies": p.copies,
@@ -52,6 +56,9 @@ def promo_list(request):
         qs = qs.filter(store__cities__contains=city) if city != "Вся Россия" else qs
     if request.query_params.get("has_code") == "1":
         qs = qs.exclude(code="").exclude(code__isnull=True)
+    audience = request.query_params.get("audience") or ""
+    if audience in ("new", "all"):
+        qs = qs.filter(audience=audience)
     ordering = request.query_params.get("ordering") or "popular"
     if ordering == "expiring":
         qs = qs.order_by("date_end", "-discount_value")
@@ -77,6 +84,7 @@ def store_detail(request, slug: str):
     return Response({
         "name": s.name, "slug": s.slug, "category": s.category, "bucket": s.bucket,
         "cities": s.cities or ["Вся Россия"], "website": s.website,
+        "description": s.description,
         "items": [promo_dict(p) for p in promos],
     })
 
@@ -95,6 +103,7 @@ def meta(request):
     return Response({
         "count": base.count(),
         "with_code": base.exclude(code="").count(),
+        "new_only": base.filter(audience="new").count(),
         "stores": Store.objects.filter(promos__in=base).distinct().count(),
         "buckets": [{"name": b["bucket"] or "Прочее", "count": b["n"]} for b in buckets],
         "cities": sorted(cities, key=lambda c: (0 if c == "Вся Россия" else 1, c)),

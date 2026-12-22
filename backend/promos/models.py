@@ -11,16 +11,36 @@ def slugify(text: str) -> str:
 
 
 # Правила «халявных» бакетов по названию магазина — шире категорий сетей.
+# Порядок важен: узкие направления стоят до широкой корзины магазинов.
 BUCKET_RULES = [
-    ("Супермаркеты", r"dixy|дикси|lavka|лавка|magnit|магнит|globus|глобус|lenta|лента|vkusvill|вкусвилл|perekrest|пят[её]рочк|metro|купер|sbermarket|spar|okey|окей"),
+    ("Супермаркеты", r"dixy|дикси|lavka|лавка|magnit|магнит|globus|глобус|lenta|лента|vkusvill|вкусвилл|perekrest|пят[её]рочк|metro|купер|sbermarket|spar|okey|окей|x5paket"),
     ("Доставка еды", r"justfood|priem|tanuki|тануки|sushi|суши|foodband|growfood|dominopizza|dostavka|доставк|prostoeda|pizz"),
-    ("Маркетплейсы и магазины", r"ozon|wildberries|aliexpress|lamoda|megamarket|citilink|mvideo|vseinstrumenti|hoff|shop\.mts|beeline|dns|technopark|onliner|otello"),
-    ("Подписки и сервисы", r"yandex|яндекс|ivi|okko|start|kinopoisk|wink|premier|viju|yasno|litres|amediateka|360\.|citydrive|delimobil|plus\."),
-    ("Красота и здоровье", r"rivegauche|goldapple|золотое яблоко|rigla|ригла|superapteka|samson|zdravcity|gorzdrav|366\.ru|ozerki|budzdorov|apteka|pharm|randewoo|loccitane|babor"),
-    ("Путешествия", r"tutu|ostrovok|travelata|kiwitaxi|aviasales|авиасейлс|leveltravel|uairlines|uralairlines"),
-    ("Финансы", r"tbank|tinkoff|alfa|vtb|ozon.*fin|finance\.ozon|sovcom|mtsbank|uralsib|otpbank|psbank|gazprombank|sber|сбер"),
-    ("Образование", r"skillbox|netology|hexlet|gb\.ru|geekbrains|skyeng|skysmart|foxford|practicum|eduson|contented|skillfactory|synergy|top-academy|coddy"),
+    ("Техника и электроника", r"citilink|ситилинк|mvideo|м\.?видео|\bdns\b|technopark|ми-?shop|mi-shop|tefal|sberdevices|restore|re-store|gamepark|digis"),
+    ("Дом и мебель", r"askona|аскона|divanboss|mnogomebeli|maxidom|littleone|dormeo|hoff|bigam|orteka|vseinstrumenti|petrovich|stroysd|kovry|matras"),
+    ("Одежда и обувь", r"incanto|kanzler|markformelle|sela|snowqueen|снежная|zarina|галина|groupprice|gloria|befree|lamoda|econic|lancal|2moda|famivali|bast\.ru"),
+    ("Красота и здоровье", r"rivegauche|гош|goldapple|золотое яблоко|rigla|ригла|superapteka|samson|zdravcity|gorzdrav|366\.ru|ozerki|budzdorov|apteka|pharm|randewoo|loccitane|babor|doctorslon|happylook|fitomarket|genotek|docdoc|alter\.ru|beauty|kosmet"),
+    ("Авто и шины", r"blacktyres|koleso|autoteka|kolesa-darom|shina|tyres|tyre|wheelme|carprice|avto\.ru|driver\b"),
+    ("Маркетплейсы и магазины", r"ozon|wildberries|aliexpress|megamarket|cdek\.shopping|shoppinglive|amwine|winelab|winestyle|printio|flor2u|finntrail|alpinabook|mann-ivanov-ferber|litnet|igroray|chitai|magaziz|pulyot|lazut"),
+    ("Подписки и сервисы", r"yandex|яндекс|ivi|okko|start\.ru|kinopoisk|wink|premier|viju|yasno|litres|amediateka|360\.|citydrive|delimobil|plus\.|tvoe\.live|more\.tv|tvigle|kion|amEDIATEKA|postum|bookmate"),
+    ("Путешествия", r"tutu|островок|ostrovok|travelata|kiwitaxi|aviasales|авиасейлс|leveltravel|level\.travel|uairlines|uralairlines|s7|pobeda|railway|bilet"),
+    ("Финансы", r"tbank|tinkoff|alfa|vtb|ozon.*fin|finance\.ozon|sovcom|mtsbank|uralsib|otpbank|psbank|gazprombank|sber|сбер|renesans|inbank|acquirer"),
+    ("Образование", r"skillbox|netology|hexlet|gb\.ru|geekbrains|skyeng|skysmart|foxford|practicum|eduson|contented|skillfactory|synergy|синерг|top-academy|coddy|ege-hub|onlineschool|tochka-school|точка знаний|anecole|ncpo|sf\.education|school|уч[её]б|школ|управлен|yudaev|yes education|rbk|институт|академ|kursy|проф|karpov|productstar|mosdigitals|maximark|education|universit"),
+    ("Билеты и развлечения", r"afisha|афиша|kassir|ticketland|broadway|igosha|koncert|concert|event|театр|kino|кино|tvigle"),
+    ("Услуги", r"kontur|reg\.ru|nic\.ru|mycomcon|pecom|cdek\.ru|profi\.ru|komus|miin|domofond|etagi|bankrot|strahov|ostin"),
 ]
+
+# Категория сети у Advcake/Admitad слишком coarse: «Интернет-магазин» и «Услуги»
+# — это не направление, а мусорная корзина. Маппим её в свои бакеты, иначе в
+# чипах поиска появляются дубли («Туризм» рядом с «Путешествиями»).
+CATEGORY_BUCKETS = {
+    "Интернет-магазин": "Маркетплейсы и магазины",
+    "Туризм": "Путешествия",
+    "Услуги": "Услуги",
+    "Образование": "Образование",
+    "Финансы": "Финансы",
+    "Красота и здоровье": "Красота и здоровье",
+    "Доставка еды": "Доставка еды",
+}
 
 
 def bucket_for(name: str, fallback: str = "") -> str:
@@ -28,7 +48,7 @@ def bucket_for(name: str, fallback: str = "") -> str:
     for label, pat in BUCKET_RULES:
         if re.search(pat, low):
             return label
-    return fallback or "Прочее"
+    return CATEGORY_BUCKETS.get(fallback or "") or fallback or "Прочее"
 
 
 # Города присутствия по известным офферам (перенесено из permlive import_offers).
@@ -49,6 +69,9 @@ class Store(models.Model):
     bucket = models.CharField("Направление", max_length=80, blank=True, default="", db_index=True)
     cities = models.JSONField("Города", default=list, blank=True)
     website = models.URLField("Сайт", blank=True, default="")
+    # В Advcake/Admitad поле name = домен, а русское название бренда живёт только
+    # в описании оффера. Держим его, чтобы поиск «Ситилинк» находил citilink.ru.
+    description = models.TextField("Описание", blank=True, default="")
     source = models.CharField("Источник", max_length=20, default="advcake", db_index=True)
     external_id = models.CharField("ID в сети", max_length=80, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -92,6 +115,11 @@ class Promo(models.Model):
         ADMITAD = "admitad", "Admitad"
         MANUAL = "manual", "Вручную"
 
+    class Audience(models.TextChoices):
+        UNKNOWN = "", "Не определён"
+        NEW = "new", "Только для новых"
+        ALL = "all", "Для всех"
+
     store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name="promos", verbose_name="Магазин")
     title = models.CharField("Заголовок", max_length=400)
     code = models.CharField("Промокод (пусто — скидка по ссылке)", max_length=120, blank=True, default="")
@@ -107,6 +135,9 @@ class Promo(models.Model):
     copies = models.PositiveIntegerField("Копирований", default=0)
     clicks = models.PositiveIntegerField("Переходов", default=0)
     used_7d = models.PositiveIntegerField("Использовано за 7д (API)", null=True, blank=True)
+    # Определяется из текста оффера при импорте: часть сетей не даёт структурированного
+    # поля, поэтому пустое значение = «не знаем», в UI не показываем ничего.
+    audience = models.CharField("Аудитория", max_length=8, choices=Audience.choices, blank=True, default="", db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
