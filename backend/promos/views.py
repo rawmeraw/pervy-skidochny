@@ -8,6 +8,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .models import Promo, Store
+from .search import expand_query
 
 
 def promo_dict(p: Promo) -> dict:
@@ -66,8 +67,13 @@ def promo_list(request):
     qs = qs.filter(Q(date_end__isnull=True) | Q(date_end__gte=today))
     q = (request.query_params.get("q") or "").strip()
     if q:
-        qs = qs.filter(Q(title__icontains=q) | Q(code__icontains=q) | Q(store__name__icontains=q)
-                       | Q(store__title__icontains=q))
+        # Транслит + синонимы: «такси» находит Kiwi Taxi, «sushi» — Суши Мастер.
+        cond = Q()
+        for term in expand_query(q):
+            cond |= (Q(title__icontains=term) | Q(code__icontains=term)
+                     | Q(store__name__icontains=term) | Q(store__title__icontains=term)
+                     | Q(store__description__icontains=term))
+        qs = qs.filter(cond)
     bucket = request.query_params.get("bucket") or ""
     if bucket:
         qs = qs.filter(store__bucket=bucket)
@@ -83,11 +89,24 @@ def promo_list(request):
         qs = qs.filter(audience=audience)
     ordering = request.query_params.get("ordering") or "popular"
     if ordering == "expiring":
-        qs = qs.order_by("date_end", "-discount_value")
+        qs = qs.order_by(F("date_end").asc(nulls_last=True), "-discount_value")
     elif ordering == "discount":
         qs = qs.order_by("-discount_value", "-used_7d")
     else:
-        qs = qs.order_by(F("used_7d").desc(nulls_last=True), "-clicks", "-copies")
+        # «Популярное» = реальные действия пользователей на витрине: копирования
+        # за 7 дней (из сети), затем всего копирований и переходов. Пока трафика
+        # мало и все счётчики нулевые, порядок определяет полезность карточки:
+        # с промокодом выше (code.desc — пустой код в конце), дальше по размеру
+        # скидки и по сроку. Без этого хвоста сортировка по нулям отдавала
+        # случайный порядок БД, и «наверху» оказывалось что попало.
+        qs = qs.order_by(
+            F("used_7d").desc(nulls_last=True),
+            "-copies", "-clicks",
+            F("code").desc(nulls_last=True),
+            "-discount_value",
+            F("date_end").asc(nulls_last=True),
+            "id",
+        )
     items = [promo_dict(p) for p in qs[:500]]
     return Response({"count": len(items), "items": items})
 

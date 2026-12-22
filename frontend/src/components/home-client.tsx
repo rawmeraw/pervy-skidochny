@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { Meta, PromoItem } from "@/lib/api";
 import { PromoCard } from "@/components/promo-card";
 import { Dropdown } from "@/components/dropdown";
+import { matchesSearch } from "@/lib/search";
 
 function CheckIcon() {
   return (
@@ -55,10 +56,10 @@ export function HomeClient({ items, meta }: { items: PromoItem[]; meta: Meta }) 
       (i) =>
         (activeBucket === "all" || i.bucket === activeBucket) &&
         (!onlyCode || i.kind === "promo") &&
-        (!needle ||
-          `${i.store} ${i.store_domain ?? ""} ${i.hint} ${i.title} ${i.code} ${i.bucket}`
-            .toLowerCase()
-            .includes(needle)),
+        matchesSearch(
+          `${i.store} ${i.store_domain ?? ""} ${i.hint} ${i.title} ${i.code} ${i.bucket}`.toLowerCase(),
+          needle,
+        ),
     );
     a = [...a];
     if (sort === "discount") a.sort((x, y) => y.discount_value - x.discount_value);
