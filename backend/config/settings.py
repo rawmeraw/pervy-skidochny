@@ -48,7 +48,17 @@ TIME_ZONE = "Europe/Moscow"
 USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Продакшн (DEBUG=0): cookie только по HTTPS + CSRF для боевого домена.
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    CSRF_TRUSTED_ORIGINS = [
+        "https://discountfirst.ru", "https://www.discountfirst.ru",
+        "http://127.0.0.1:8766", "http://127.0.0.1:8767",
+    ]
 
 CAKE_API_KEY = os.environ.get("CAKE_API_KEY", "")
 ADMITAD_CLIENT_ID = os.environ.get("ADMITAD_CLIENT_ID", "")
