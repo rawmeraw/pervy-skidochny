@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { getPromo, apiPublic } from "@/lib/api";
 import { CopyButton } from "@/components/copy-button";
+import { AudChips } from "@/components/promo-card";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,7 @@ export default async function PromoPage({ params }: { params: Promise<{ id: stri
         {p.store}: <span className="hl">{p.discount}</span>
       </h1>
       <p className="lead">{p.title}</p>
+      <AudChips item={p} />
       <p className="meta">
         {p.bucket} · {p.cities.join(", ")}
         {p.date_end ? ` · действует до ${p.date_end}` : ""}

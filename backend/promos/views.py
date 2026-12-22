@@ -31,6 +31,7 @@ def promo_dict(p: Promo) -> dict:
         "cities": p.store.cities or ["Вся Россия"],
         "source": p.source,
         "audience": p.audience,
+        "reusable": p.reusable,
         # Сеть отдаёт name=домен, русское название бренда — только в описании.
         # Нужно, чтобы поиск «Ситилинк» находил citilink.ru.
         "hint": (p.store.description or "")[:90],
@@ -38,6 +39,23 @@ def promo_dict(p: Promo) -> dict:
         "clicks": p.clicks,
         "copies": p.copies,
     }
+
+
+def _city_store_ids(city: str) -> list[int]:
+    """ID магазинов, где акция действует в `city`.
+
+    Lookup'ы по JSONField (contains/icontains) ведут себя по-разному на SQLite и
+    PostgreSQL и молча отдают 0 строк, а магазинов сотни — считаем в Python.
+    Федеральная акция («Вся Россия» или пустой список гео) действует в любом
+    городе, поэтому город = городские + федеральные.
+    """
+    federal = "Вся Россия"
+    ids = []
+    for pk, cities in Store.objects.values_list("id", "cities"):
+        cs = cities or [federal]
+        if city in cs or (city != federal and federal in cs):
+            ids.append(pk)
+    return ids
 
 
 @api_view(["GET"])
@@ -51,11 +69,13 @@ def promo_list(request):
     bucket = request.query_params.get("bucket") or ""
     if bucket:
         qs = qs.filter(store__bucket=bucket)
-    city = request.query_params.get("city") or ""
+    city = (request.query_params.get("city") or "").strip()
     if city:
-        qs = qs.filter(store__cities__contains=city) if city != "Вся Россия" else qs
+        qs = qs.filter(store_id__in=_city_store_ids(city))
     if request.query_params.get("has_code") == "1":
         qs = qs.exclude(code="").exclude(code__isnull=True)
+    if request.query_params.get("reusable") == "1":
+        qs = qs.filter(reusable=True)
     audience = request.query_params.get("audience") or ""
     if audience in ("new", "all"):
         qs = qs.filter(audience=audience)
@@ -103,7 +123,8 @@ def meta(request):
     return Response({
         "count": base.count(),
         "with_code": base.exclude(code="").count(),
-        "new_only": base.filter(audience="new").count(),
+        "for_all": base.filter(audience="all").count(),
+        "reusable": base.filter(reusable=True).count(),
         "stores": Store.objects.filter(promos__in=base).distinct().count(),
         "buckets": [{"name": b["bucket"] or "Прочее", "count": b["n"]} for b in buckets],
         "cities": sorted(cities, key=lambda c: (0 if c == "Вся Россия" else 1, c)),

@@ -17,6 +17,7 @@ export interface PromoItem {
   cities: string[];
   source: string;
   audience: "" | "new" | "all";
+  reusable: boolean;
   hint: string;
   used_7d: number | null;
   clicks: number;
@@ -26,7 +27,8 @@ export interface PromoItem {
 export interface Meta {
   count: number;
   with_code: number;
-  new_only: number;
+  for_all: number;
+  reusable: number;
   stores: number;
   buckets: { name: string; count: number }[];
   cities: string[];

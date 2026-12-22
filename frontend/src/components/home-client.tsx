@@ -13,22 +13,48 @@ function CheckIcon() {
   );
 }
 
+/**
+ * Город не сужает федеральные акции: «Вся Россия» действует и в Перми, и в
+ * Москве. Явный список городов в фидах есть только у сетей с гео-ограничением,
+ * поэтому город = городские + федеральные (как в /api/v1/promos/?city=).
+ */
+function matchCity(i: PromoItem, city: string): boolean {
+  if (!city) return true;
+  if (city === "Вся Россия") return i.cities.includes("Вся Россия");
+  return i.cities.includes(city) || i.cities.includes("Вся Россия");
+}
+
 export function HomeClient({ items, meta }: { items: PromoItem[]; meta: Meta }) {
   const [q, setQ] = useState("");
   const [bucket, setBucket] = useState("all");
   const [city, setCity] = useState("");
   const [onlyCode, setOnlyCode] = useState(false);
-  const [onlyNew, setOnlyNew] = useState(false);
   const [sort, setSort] = useState("pop");
+
+  // Всё, что видно в выбранном городе, — из этого считаем и чипы направлений.
+  const scoped = useMemo(() => items.filter((i) => matchCity(i, city)), [items, city]);
+
+  const chips = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const i of scoped) {
+      const key = i.bucket || "Прочее";
+      n.set(key, (n.get(key) ?? 0) + 1);
+    }
+    return [...n.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  }, [scoped]);
+
+  // После смены города часть направлений могла исчезнуть — снимаем выбор,
+  // чтобы не показывать пустой список с неактивной кнопкой.
+  const activeBucket = chips.some((b) => b.name === bucket) ? bucket : "all";
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    let a = items.filter(
+    let a = scoped.filter(
       (i) =>
-        (bucket === "all" || i.bucket === bucket) &&
-        (!city || i.cities.includes(city)) &&
+        (activeBucket === "all" || i.bucket === activeBucket) &&
         (!onlyCode || i.kind === "promo") &&
-        (!onlyNew || i.audience === "new") &&
         (!needle || `${i.store} ${i.hint} ${i.title} ${i.code} ${i.bucket}`.toLowerCase().includes(needle)),
     );
     a = [...a];
@@ -37,7 +63,7 @@ export function HomeClient({ items, meta }: { items: PromoItem[]; meta: Meta }) 
       a.sort((x, y) => (x.date_end || "9999").localeCompare(y.date_end || "9999"));
     else a.sort((x, y) => (y.used_7d ?? 0) - (x.used_7d ?? 0) || y.clicks - x.clicks);
     return a;
-  }, [items, q, bucket, city, onlyCode, onlyNew, sort]);
+  }, [scoped, q, activeBucket, onlyCode, sort]);
 
   return (
     <>
@@ -72,25 +98,20 @@ export function HomeClient({ items, meta }: { items: PromoItem[]; meta: Meta }) 
           </span>
           Только с кодом
         </label>
-        {meta.new_only > 0 ? (
-          <label className="check">
-            <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} />
-            <span className="box" aria-hidden="true">
-              <CheckIcon />
-            </span>
-            Только для новых · {meta.new_only}
-          </label>
-        ) : null}
       </div>
       <div className="chips">
-        <button type="button" className={`chip${bucket === "all" ? " on" : ""}`} onClick={() => setBucket("all")}>
-          Всё
+        <button
+          type="button"
+          className={`chip${activeBucket === "all" ? " on" : ""}`}
+          onClick={() => setBucket("all")}
+        >
+          Всё · {scoped.length}
         </button>
-        {meta.buckets.map((b) => (
+        {chips.map((b) => (
           <button
             key={b.name}
             type="button"
-            className={`chip${bucket === b.name ? " on" : ""}`}
+            className={`chip${activeBucket === b.name ? " on" : ""}`}
             onClick={() => setBucket(b.name)}
           >
             {b.name} · {b.count}

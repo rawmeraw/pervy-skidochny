@@ -15,7 +15,7 @@ export function CopyButton({ code, promoId }: { code: string; promoId: number })
       document.execCommand("copy");
       t.remove();
     }
-    fetch(`/api/copy/${promoId}`, { method: "POST" }).catch(() => {});
+    fetch(`/api/copy/${promoId}/`, { method: "POST" }).catch(() => {});
     setDone(true);
     setTimeout(() => setDone(false), 1600);
   }

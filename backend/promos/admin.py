@@ -13,8 +13,8 @@ class StoreAdmin(admin.ModelAdmin):
 
 @admin.register(Promo)
 class PromoAdmin(admin.ModelAdmin):
-    list_display = ["title", "store", "code", "discount_label", "date_end", "is_active", "source", "clicks", "copies"]
-    list_filter = ["is_active", "source", "store__bucket"]
+    list_display = ["title", "store", "code", "discount_label", "date_end", "is_active", "source", "audience", "reusable", "clicks", "copies"]
+    list_filter = ["is_active", "source", "store__bucket", "audience", "reusable"]
     search_fields = ["title", "code", "store__name"]
     actions = ["deactivate"]
 

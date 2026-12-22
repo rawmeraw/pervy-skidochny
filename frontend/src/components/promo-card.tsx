@@ -8,6 +8,41 @@ export function daysLeft(end: string): number {
   return Math.round((new Date(end + "T23:59:59").getTime() - Date.now()) / 864e5);
 }
 
+/**
+ * Чипы «многоразовый» и «для всех». Сети не отдают ни того, ни другого
+ * полем — бэкенд ставит флаги только при явном тексте акции, поэтому здесь
+ * просто печатаем то, что есть, и молчим, когда признака нет.
+ */
+export function AudChips({ item }: { item: PromoItem }) {
+  if (!item.reusable && item.audience !== "all") return null;
+  return (
+    <div className="aud-row">
+      {item.reusable ? (
+        <span className="aud-chip">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M17 2l4 4-4 4" />
+            <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+            <path d="M7 22l-4-4 4-4" />
+            <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+          </svg>
+          Многоразовый
+        </span>
+      ) : null}
+      {item.audience === "all" ? (
+        <span className="aud-chip">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+          Для всех
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export function PromoCard({ item }: { item: PromoItem }) {
   const dl = daysLeft(item.date_end);
   const cityLabel =
@@ -48,17 +83,7 @@ export function PromoCard({ item }: { item: PromoItem }) {
         )}
       </div>
       <div className="discount">{item.discount}</div>
-      {item.audience === "new" ? (
-        <span className="aud-chip">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-            <circle cx="9" cy="7" r="4" />
-            <path d="M19 8v6" />
-            <path d="M22 11h-6" />
-          </svg>
-          Только для новых
-        </span>
-      ) : null}
+      <AudChips item={item} />
       <p className="title">{item.title}</p>
       <p className="meta">
         {item.bucket} · {cityLabel}

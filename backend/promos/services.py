@@ -61,9 +61,34 @@ _AUD_NEW = re.compile(
 )
 _AUD_ALL = re.compile(
     r"(?:для|на)\s+(?:всех|все[хм]?\s+(?:клиент|пользовател|покупател))|любой\s+(?:клиент|покупател)"
-    r"|повторн|постоянн|втор(?:ой|ое|ые|ому)\s+заказ",
+    r"|повторн\w*\s+(?:заказ|покупк)|постоянн\w*\s+(?:клиент|покупател)|втор(?:ой|ое|ые|ому)\s+заказ",
     re.I,
 )
+
+# «Многоразовый» = один и тот же код применяют не один раз. Ни в Advcake, ни в
+# Admitad такого поля нет (в фиде Admitad is_unique/is_personal всегда False —
+# замер по всем 1183 записям), поэтому признак берём только из явных
+# формулировок самой акции. Противоречия проверяем первыми: leomax пишет
+# «Промокод действует один раз для одного клиента» рядом с «действует на первые
+# и повторные заказы», gorzdrav — «Действует на 3 покупки» только для новых
+# пользователей. Не уверен — не показываем.
+_REUSE = re.compile(
+    r"многораз\w*|неоднократн\w*|несколько раз|не однораз\w*"
+    r"|при каждо\w*\s+\S*(?:заказ|покупк)\w*"
+    r"|повторн\w*\s+(?:заказ|покупк|применени|использован)"
+    r"|втор\w*\s+заказ"
+    r"|(?:количество|число)\s+применени\w*|применени\w*[^.]{0,30}не огранич",
+    re.I,
+)
+_ONCE = re.compile(r"однораз\w*|действует один раз|только один раз|один раз для одного|\bразов", re.I)
+
+
+def _promo_text(p: dict, code: str = "", title: str = "") -> str:
+    promo = p.get("promotion") or {}
+    return " ".join(str(x or "") for x in (
+        title, code, p.get("name"), p.get("short_name"), p.get("description"),
+        promo.get("title"), promo.get("description"),
+    ))
 
 
 def _audience(p: dict, code: str = "", title: str = "") -> str:
@@ -73,16 +98,19 @@ def _audience(p: dict, code: str = "", title: str = "") -> str:
         return "new"
     if ct in ("all", "existing"):
         return "all"
-    promo = p.get("promotion") or {}
-    text = " ".join(str(x or "") for x in (
-        title, code, p.get("name"), p.get("short_name"), p.get("description"),
-        promo.get("title"), promo.get("description"),
-    ))
+    text = _promo_text(p, code, title)
     if _AUD_NEW.search(text):
         return "new"
     if _AUD_ALL.search(text):
         return "all"
     return ""
+
+
+def _reusable(p: dict, code: str = "", title: str = "") -> bool:
+    text = _promo_text(p, code, title)
+    if _ONCE.search(text) or _AUD_NEW.search(text):
+        return False
+    return bool(_REUSE.search(text))
 
 
 def _store(source, external_id, name, category="", cat_alias="", website="", description=""):
@@ -117,6 +145,7 @@ def _promo(source, external_id, store, title, code, p, url, active=True):
             "url": (url or "")[:1500], "is_active": active,
             "used_7d": p.get("used_7d") if isinstance(p.get("used_7d"), int) else None,
             "audience": _audience(p, code, title),
+            "reusable": _reusable(p, code, title),
         },
     )
     return created
@@ -234,7 +263,11 @@ def import_admitad() -> dict:
             disc = c.get("discount")
             p_like = {"discount": "".join(ch for ch in str(disc or "") if ch.isdigit()) or None,
                       "customer_type": c.get("customer_type"),
-                      "discount_type": "percent" if disc and "%" in str(disc) else "", "short_name": c.get("short_name")}
+                      "discount_type": "percent" if disc and "%" in str(disc) else "",
+                      "short_name": c.get("short_name"),
+                      # Текст акции нужен для признаков аудитории/многоразовости:
+                      # штатного поля для них в фидах нет.
+                      "description": c.get("description") or c.get("name") or ""}
             url = c.get("link") or c.get("url") or camp.get("site_url") or ""
             # /coupons/ не отдаёт ни код, ни трекинговую ссылку — её даёт
             # только генерация deeplink (scope links приложению не выдан).

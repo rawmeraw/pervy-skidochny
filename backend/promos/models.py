@@ -138,6 +138,9 @@ class Promo(models.Model):
     # Определяется из текста оффера при импорте: часть сетей не даёт структурированного
     # поля, поэтому пустое значение = «не знаем», в UI не показываем ничего.
     audience = models.CharField("Аудитория", max_length=8, choices=Audience.choices, blank=True, default="", db_index=True)
+    # Многоразовость сети в фидах не отдают; ставим True только при явном
+    # тексте акции («многоразовый», «при каждом заказе», «повторные заказы»).
+    reusable = models.BooleanField("Многоразовый код", default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
