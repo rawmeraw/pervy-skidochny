@@ -14,8 +14,9 @@ def promo_dict(p: Promo) -> dict:
     return {
         "id": p.id,
         "kind": "promo" if p.has_code else "offer",
-        "store": p.store.name,
+        "store": p.store.display,
         "store_slug": p.store.slug,
+        "store_domain": p.store.name if p.store.title else "",
         "store_website": p.store.website,
         "title": p.title,
         "code": p.code,
@@ -65,7 +66,8 @@ def promo_list(request):
     qs = qs.filter(Q(date_end__isnull=True) | Q(date_end__gte=today))
     q = (request.query_params.get("q") or "").strip()
     if q:
-        qs = qs.filter(Q(title__icontains=q) | Q(code__icontains=q) | Q(store__name__icontains=q))
+        qs = qs.filter(Q(title__icontains=q) | Q(code__icontains=q) | Q(store__name__icontains=q)
+                       | Q(store__title__icontains=q))
     bucket = request.query_params.get("bucket") or ""
     if bucket:
         qs = qs.filter(store__bucket=bucket)
@@ -102,7 +104,8 @@ def store_detail(request, slug: str):
     today = date.today()
     promos = s.promos.filter(is_active=True).filter(Q(date_end__isnull=True) | Q(date_end__gte=today))
     return Response({
-        "name": s.name, "slug": s.slug, "category": s.category, "bucket": s.bucket,
+        "name": s.display, "domain": s.name if s.title else "", "slug": s.slug,
+        "category": s.category, "bucket": s.bucket,
         "cities": s.cities or ["Вся Россия"], "website": s.website,
         "description": s.description,
         "items": [promo_dict(p) for p in promos],

@@ -17,7 +17,10 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
       <p className="detail-head">
         <a className="back-link" href="/">← Все промокоды</a>
       </p>
-      <h1>{store.name}</h1>
+      <h1>
+        {store.name}
+        {store.domain ? <span className="h1-domain">{store.domain}</span> : null}
+      </h1>
       <p className="lead">
         {store.bucket} · {store.cities.length <= 1 ? store.cities[0] : "Вся Россия и ещё " + (store.cities.length - 1) + " гор."}
         {" · "}активных предложений: {store.items.length}

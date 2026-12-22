@@ -55,7 +55,10 @@ export function HomeClient({ items, meta }: { items: PromoItem[]; meta: Meta }) 
       (i) =>
         (activeBucket === "all" || i.bucket === activeBucket) &&
         (!onlyCode || i.kind === "promo") &&
-        (!needle || `${i.store} ${i.hint} ${i.title} ${i.code} ${i.bucket}`.toLowerCase().includes(needle)),
+        (!needle ||
+          `${i.store} ${i.store_domain ?? ""} ${i.hint} ${i.title} ${i.code} ${i.bucket}`
+            .toLowerCase()
+            .includes(needle)),
     );
     a = [...a];
     if (sort === "discount") a.sort((x, y) => y.discount_value - x.discount_value);

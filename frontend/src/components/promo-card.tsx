@@ -50,9 +50,14 @@ export function PromoCard({ item }: { item: PromoItem }) {
   return (
     <article className="promo-card">
       <div className="flex items-baseline justify-between gap-2">
-        <Link className="store-name" href={`/store/${item.store_slug}/`}>
-          {item.store}
-        </Link>
+        <div className="store-line">
+          <Link className="store-name" href={`/store/${item.store_slug}/`}>
+            {item.store}
+          </Link>
+          {/* Домен из сети: «ВкусВилл» — это food.vkusvill.ru, пользователю
+              полезно видеть, куда ведёт кнопка. */}
+          {item.store_domain ? <span className="store-domain">{item.store_domain}</span> : null}
+        </div>
         {item.kind === "promo" ? (
           <span className={`badge${dl <= 14 ? " badge-soon" : ""}`}>
             {item.date_end ? (

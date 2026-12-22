@@ -62,7 +62,11 @@ CITIES_BY_OFFER_ID = {
 
 
 class Store(models.Model):
-    name = models.CharField("Магазин", max_length=200)
+    name = models.CharField("Магазин (домен из сети)", max_length=200)
+    # Витринное имя бренда: и Advcake, и Admitad отдают name=домен
+    # («food.vkusvill.ru»), а «ВкусВилл» существует только в тексте описания.
+    # Заполняет команда set_titles по выверенному списку; пусто = показываем домен.
+    title = models.CharField("Название для витрины", max_length=120, blank=True, default="")
     slug = models.SlugField("Слаг", max_length=220, unique=True)
     category = models.CharField("Категория сети", max_length=120, blank=True, default="")
     cat_alias = models.CharField("Алиас категории", max_length=80, blank=True, default="")
@@ -87,6 +91,11 @@ class Store(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def display(self) -> str:
+        """Как показывать бренд в витрине: русское имя, а домен — уточнением."""
+        return self.title or self.name
 
     def save(self, *args, **kwargs):
         # Слаг обязан быть уникален, а варианты одного бренда

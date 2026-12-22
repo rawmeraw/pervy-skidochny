@@ -24,6 +24,9 @@ def _disc(p: dict):
     d, t = p.get("discount"), p.get("discount_type") or ""
     if d and "percent" in t:
         return f"−{int(d)}%", int(d), "percent"
+    if d and t == "cashback":
+        # Кешбэк — не скидка в чеке, плюс и слово в подписи обязательны.
+        return f"+{int(d)}% кешбэк", int(d), t
     if d and "rub" in t:
         return f"−{int(d):,} ₽".replace(",", " "), int(d), "rub"
     return (p.get("short_name") or "Скидка").strip(), 0, t
@@ -40,14 +43,86 @@ def _clean_code(code: str) -> str:
     return "" if _CODE_PLACEHOLDER.match(clean) else clean
 
 
-def _short_title(text: str, limit: int = 120) -> str:
-    """Заголовок карточки «скидка по ссылке»: первое предложение, а не весь
-    текст описания оффера — там бывают абзацы на 400 символов."""
-    clean = " ".join((text or "").split())
-    cut = re.split(r"(?<=[.!?])\s", clean)[0].strip(" .—-")
-    if len(cut) > limit:
-        cut = cut[:limit].rsplit(" ", 1)[0].rstrip(" ,;:—-")
-    return cut or "Скидка по ссылке"
+# Конкретная выгода в названии лендинга: цифра или явное обещание. Нужна, чтобы
+# не публиковать карточку «Скидка» без единой детали — Advcake кладёт в
+# landings[] и страницы сервиса («Онлайн-кинотеатр ivi», «Техническая ссылка»),
+# и сами акции («Скидка 15% на заказ», «35 дней подписки»).
+_LAND_BENEFIT = re.compile(
+    r"скидк|скидк[аи]|выгод|эконом|подарок|в подарок|подарочн|бесплатн|кешбэк|кэшбэк|балл|бонус"
+    r"|промокод|акци|розыгрыш|без процентов|по цене|за\s*\d|\d+\s*%|\d+\s*(?:руб|₽)|\d+\s*(?:дней|месяц|урок|курс|покупк)"
+    r"|до\s*\d|-\s*\d|всего за|спасибо|халва|пушкинск",
+    re.I,
+)
+_PCT = re.compile(r"(\d{1,3})\s*%")
+# Сумма скидки ищет только рядом со словом о выгоде: «подарок при заказе от
+# 3000 рублей» — это порог, а не скидка.
+_RUB = re.compile(r"(?:скидк\w*|выгод\w*|эконом\w*|минус|-)\s*(\d[\d\s]{2,9})\s*(?:руб|₽)", re.I)
+
+
+def _deal(text: str):
+    """(число, тип) выгоды из текста акции; 0 — если чисел нет."""
+    low = text.lower()
+    m = _PCT.search(text)
+    if m:
+        n = int(m.group(1))
+        if 0 < n <= 100:
+            kind = "cashback" if ("кешбэк" in low or "кэшбэк" in low) else "percent"
+            return n, kind
+    m = _RUB.search(text)
+    if m:
+        n = int(re.sub(r"\D", "", m.group(1)))
+        if n >= 50:
+            return n, "rub"
+    return 0, ""
+
+
+def _offer_landing(o: dict):
+    """Лендинг оффера с самой ощутимой выгодой: promotional=true отделяет
+    акцию от страницы сервиса, среди акций берём ту, где больше скидка."""
+    best = None
+    for l in o.get("landings") or []:
+        name = " ".join(str(l.get("name") or "").split())
+        link = (l.get("link") or "").strip()
+        if not link or not name or not _LAND_BENEFIT.search(name):
+            continue
+        if str(l.get("promotional")).lower() not in ("true", "1"):
+            continue
+        value, kind = _deal(name)
+        rank = (value, -int(str(l.get("id") or "0").lstrip("ln") or 0))
+        if best is None or rank > best[0]:
+            best = (rank, l, name, value, kind)
+    return best[1:] if best else None
+
+
+def _offer_label(name: str, value: int, kind: str) -> str:
+    if kind == "percent":
+        return f"−{value}%"
+    if kind == "cashback":
+        return f"+{value}% кешбэк"
+    if kind == "rub":
+        return f"−{value:,} ₽".replace(",", " ")
+    return "Акция"
+
+
+_ZW = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+
+
+def _clean_text(text: str) -> str:
+    """Мусор из карточек Advcake: нулевые ширины перед «Скидка 5%», хвост
+    «(о)», незакрытая кавычка. В UI это выглядит как опечатка витрины."""
+    t = " ".join(_ZW.sub("", str(text or "")).split()).strip()
+    t = re.sub(r"\s*\([а-яa-z]\)$", "", t)
+    t = t.rstrip(" .—-,;:")
+    if t.count("«") > t.count("»"):
+        t = t[:t.rfind("«")].rstrip(" .—-,;:")
+    return t
+
+
+def _offer_title(name: str) -> str:
+    clean = _clean_text(name)
+    if clean and clean[0].islower():
+        clean = clean[0].upper() + clean[1:]
+    return clean[:400]
 
 
 # Аудитория купона. Структурированного поля нет ни в Advcake, ни (часто) в Admitad,
@@ -139,7 +214,7 @@ def _promo(source, external_id, store, title, code, p, url, active=True):
     _, created = Promo.objects.update_or_create(
         source=source, external_id=str(external_id or ""),
         defaults={
-            "store": store, "title": (title or label)[:400], "code": code,
+            "store": store, "title": (_clean_text(title) or label)[:400], "code": code,
             "discount_label": label, "discount_value": value, "discount_type": dtype,
             "date_start": _parse_date(p.get("date_start") or ""), "date_end": _parse_date(p.get("date_end") or ""),
             "url": (url or "")[:1500], "is_active": active,
@@ -203,26 +278,36 @@ def import_advcake() -> dict:
         else:
             updated += 1
         seen_offer_ids.add(p.get("offer_id"))
-    # Офферы без купонов — карточками «скидка по ссылке».
+    # Офферы без купонов — карточками «акция по ссылке», но только те, у кого в
+    # landings[] есть реальная акция (promotional=true + выгода в названии).
+    # Первая версия брала первое предложение описания бренда, и карточка
+    # выглядела так: «Скидка» + «РИВ ГОШ является одной из крупнейших сетей» —
+    # непонятно, что дают, пока не перейдёшь. Такие не публикуем (22.12.2026 —
+    # 34 оффера из 67).
+    created_offers = set()
     for o in offers:
         if o["id"] in seen_offer_ids:
             continue
-        land = next((l for l in sorted(o.get("landings") or [], key=lambda x: x.get("id") or 0)
-                     if (l.get("link") or "").strip()), None)
-        url = (land or {}).get("link") or o.get("website_url") or ""
-        # Ни лендинга, ни website_url в API — сослаться не на что, а вести
-        # пользователя на магазин без трекинга смысла нет (начислений не будет).
-        if _promo("advcake", f"offer-{o['id']}", by_id[o["id"]],
-                  _short_title(o.get("description") or ""), "", {}, url,
-                  active=bool(url)):
+        picked = _offer_landing(o)
+        if picked is None:
+            continue
+        land, name, value, kind = picked
+        url = (land.get("link") or "").strip()
+        if not url:
+            continue
+        p_like = {"discount": value or None, "discount_type": kind,
+                  "short_name": _offer_label(name, value, kind)}
+        if _promo("advcake", f"offer-{o['id']}", by_id[o["id"]], _offer_title(name), "", p_like, url):
             created += 1
         else:
             updated += 1
+        created_offers.add(o["id"])
     # Протухшие/отключённые в API — выключаем локально.
     live_ext = {str(p["id"]) for p in promos if p.get("active") and not ((_parse_date(p.get("date_end") or "") or today) < today)}
-    live_ext |= {f"offer-{o['id']}" for o in offers if o["id"] not in seen_offer_ids}
+    live_ext |= {f"offer-{i}" for i in created_offers}
     Promo.objects.filter(source="advcake", is_active=True).exclude(external_id__in=live_ext).update(is_active=False)
-    return {"offers": len(offers), "promocodes": len(promos), "created": created, "updated": updated, "skipped": skipped}
+    return {"offers": len(offers), "promocodes": len(promos), "created": created, "updated": updated,
+            "skipped": skipped, "offer_cards": len(created_offers)}
 
 
 def _admitad_token() -> str:
