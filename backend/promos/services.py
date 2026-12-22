@@ -6,7 +6,7 @@ import io
 import logging
 import re
 from datetime import date
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 from django.conf import settings
@@ -706,3 +706,26 @@ def import_admitad(per_campaign: int = 8) -> dict:
     Promo.objects.filter(source="admitad", is_active=True).exclude(external_id__in=live_ids).update(is_active=False)
     return {"rows": len(rows), "campaigns": len(by_camp), "not_connected": not_connected,
             "stores": len(stores), "created": created, "updated": updated, "skipped": skipped}
+
+
+def notify_search_engines() -> dict:
+    """Сообщает Яндексу и Google, что sitemap.xml изменился.
+
+    Импорт меняет витрину ежедневно (протухшие коды снимаются), а сети обходят
+    карту сайта сами раз в несколько дней. ping бесплатен, ничего не гарантирует,
+    но ускоряет появление новых магазинов в индексе и исчезновение мусора.
+    Ошибки только логируем: cron импорта не должен падать из-за чужого вебмастера.
+    """
+    sitemap = quote(f"{settings.SITE_URL}/sitemap.xml", safe="")
+    targets = {
+        "yandex": f"https://yandex.ru/webmaster/sitemap?sitemap={sitemap}",
+        "google": f"https://www.google.com/webmasters/sitemaps/ping?sitemap={sitemap}",
+    }
+    out = {}
+    for name, url in targets.items():
+        try:
+            out[name] = requests.get(url, timeout=15).status_code
+        except requests.RequestException as exc:
+            logger.warning("ping %s не удался: %s", name, exc)
+            out[name] = None
+    return out

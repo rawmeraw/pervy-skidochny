@@ -24,6 +24,7 @@ export interface PromoItem {
   used_7d: number | null;
   clicks: number;
   copies: number;
+  updated_at: string;
 }
 
 export interface Meta {
@@ -39,9 +40,16 @@ export interface Meta {
 }
 
 const API = process.env.API_URL || "http://127.0.0.1:8766";
+/** Публичный адрес витрины — нужен для canonical и sitemap. */
+export const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://discountfirst.ru";
+/**
+ * Данные обновляет cron импорта раз в сутки, поэтому страницы отдаём с ISR-кешем
+ * вместо force-dynamic: раньше каждый хит бота рендерил 586 карточек заново.
+ */
+export const REVALIDATE = 600;
 
 async function getJSON<T>(path: string): Promise<T> {
-  const res = await fetch(`${API}${path}`, { cache: "no-store" });
+  const res = await fetch(`${API}${path}`, { next: { revalidate: REVALIDATE } });
   if (!res.ok) throw new Error(`API ${res.status} ${path}`);
   return res.json() as Promise<T>;
 }

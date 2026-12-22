@@ -8,5 +8,6 @@ frontend/.next/
 frontend/.env.local
 .DS_Store
 backend/staticfiles/
+backend/cache/
 frontend/.env.production
 frontend/tsconfig.tsbuildinfo

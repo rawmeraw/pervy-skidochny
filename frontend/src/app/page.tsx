@@ -1,15 +1,28 @@
-import { getMeta, getPromos, apiPublic } from "@/lib/api";
+import { getMeta, getPromos, apiPublic, SITE } from "@/lib/api";
 import { HomeClient } from "@/components/home-client";
 import { CopyButton } from "@/components/copy-button";
 import Link from "next/link";
 
-export const dynamic = "force-dynamic";
+// Данные обновляет импорт раз в сутки — ISR вместо force-dynamic, иначе каждый
+// хит бота рендерил 586 карточек заново и кэш не работал.
+export const revalidate = 600;
 
 export default async function HomePage() {
   const [promos, meta] = await Promise.all([getPromos(), getMeta()]);
   const f = meta.featured;
+  const siteLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "WebSite", name: "Первый Скидочный", url: `${SITE}/`, inLanguage: "ru" },
+      { "@type": "Organization", name: "Первый Скидочный", url: `${SITE}/` },
+    ],
+  };
   return (
     <div className="wrap">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(siteLd).replace(/</g, "\\u003c") }}
+      />
       <div className="hero">
         <div>
           <h1>

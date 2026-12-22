@@ -1,8 +1,30 @@
 import { notFound } from "next/navigation";
-import { getStore } from "@/lib/api";
+import type { Metadata } from "next";
+import { getPromos, getStore } from "@/lib/api";
+import { storeMeta } from "@/lib/seo";
 import { PromoCard } from "@/components/promo-card";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 600;
+
+/** Страницы магазинов — основной брендовый трафик, генерим их на сборке. */
+export async function generateStaticParams() {
+  try {
+    const { items } = await getPromos();
+    return [...new Set(items.map((i) => i.store_slug))].map((slug) => ({ slug }));
+  } catch {
+    return [];
+  }
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  try {
+    const store = await getStore(slug);
+    return storeMeta(store.name, store.items, slug);
+  } catch {
+    return { title: "Магазин не найден" };
+  }
+}
 
 export default async function StorePage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;

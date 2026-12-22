@@ -12,6 +12,7 @@ cd "$SRC"
 # явно в окружении команды, иначе кнопки на проде ведут на 127.0.0.1.
 API_URL="${API_URL:-https://discountfirst.ru}" \
 NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-https://discountfirst.ru}" \
+NEXT_PUBLIC_SITE_URL="${NEXT_PUBLIC_SITE_URL:-https://discountfirst.ru}" \
   npm run build
 # .env.local — локальная конфигурация (порт dev-бэкенда), на сервере свой файл:
 # не переносим и не удаляем его.

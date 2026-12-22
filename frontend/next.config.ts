@@ -7,6 +7,9 @@ import type { NextConfig } from "next";
  */
 const nextConfig: NextConfig = {
   trailingSlash: true,
+  // Классическая ISR-модель (fetch next.revalidate + route revalidate), как на
+  // gdecourse: Cache Components для SEO-агрегатора здесь не нужны.
+  cacheComponents: false,
 };
 
 export default nextConfig;

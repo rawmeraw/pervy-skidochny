@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand
 
-from promos.services import import_admitad
+from promos import indexnow
+from promos.services import import_admitad, notify_search_engines
 
 
 class Command(BaseCommand):
@@ -15,4 +16,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         result = import_admitad(per_campaign=options["per_campaign"])
+        notify = notify_search_engines()
+        idx = indexnow.flush()
+        self.stdout.write(f"ping сетей: {notify}")
+        self.stdout.write(f"indexnow: {idx}")
         self.stdout.write(self.style.SUCCESS(f"Admitad: {result}"))

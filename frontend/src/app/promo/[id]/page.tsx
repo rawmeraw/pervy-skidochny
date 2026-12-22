@@ -1,10 +1,32 @@
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import Link from "next/link";
-import { getPromo, apiPublic } from "@/lib/api";
+import { getPromo, getPromos, apiPublic } from "@/lib/api";
+import { promoMeta, promoJsonLd } from "@/lib/seo";
 import { CopyButton } from "@/components/copy-button";
 import { AudChips } from "@/components/promo-card";
 
-export const dynamic = "force-dynamic";
+// Литерал обязателен: Next разбирает конфигурацию сегмента статически.
+export const revalidate = 600;
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params;
+  try {
+    return promoMeta(await getPromo(id));
+  } catch {
+    return { title: "Предложение не найдено" };
+  }
+}
+
+/** Карточки на главной — все 586 ссылаются на /promo/<id>/, генерим их на сборке. */
+export async function generateStaticParams() {
+  try {
+    const { items } = await getPromos();
+    return items.map((i) => ({ id: String(i.id) }));
+  } catch {
+    return [];
+  }
+}
 
 export default async function PromoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -39,6 +61,11 @@ export default async function PromoPage({ params }: { params: Promise<{ id: stri
           Перейти к магазину
         </a>
       </p>
+      {/* Разметка купона: поисковик выдаёт срок действия и выгоду прямо в сниппете. */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(promoJsonLd(p)).replace(/</g, "\\u003c") }}
+      />
     </div>
   );
 }

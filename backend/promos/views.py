@@ -1,8 +1,9 @@
 """Публичное API «Первого Скидочного» + /go-редирект со счётчиком кликов."""
 from datetime import date
 
+from django.conf import settings
 from django.db.models import Count, F, Q
-from django.http import HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -40,6 +41,8 @@ def promo_dict(p: Promo) -> dict:
         "used_7d": p.used_7d,
         "clicks": p.clicks,
         "copies": p.copies,
+        # Нужно для lastmod в sitemap: без него карта сайта врёт о свежести страниц.
+        "updated_at": p.updated_at.strftime("%Y-%m-%d"),
     }
 
 
@@ -174,3 +177,10 @@ def go_redirect(request, pk: int):
     Promo.objects.filter(pk=p.pk).update(clicks=F("clicks") + 1)
     target = p.url or p.store.website or "/"
     return HttpResponseRedirect(target)
+
+
+def verification_key(request, key: str):
+    """/{INDEXNOW_KEY}.txt — файл верификации IndexNow."""
+    if key and key == getattr(settings, "INDEXNOW_KEY", ""):
+        return HttpResponse(key, content_type="text/plain; charset=utf-8")
+    raise Http404

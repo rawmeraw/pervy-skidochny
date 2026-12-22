@@ -89,7 +89,9 @@ export function PromoCard({ item }: { item: PromoItem }) {
       </div>
       <div className="discount">{item.discount}</div>
       <AudChips item={item} />
-      <p className="title">{item.title}</p>
+      <Link className="title" href={`/promo/${item.id}/`}>
+        {item.title}
+      </Link>
       <p className="meta">
         {item.bucket} · {cityLabel}
       </p>
