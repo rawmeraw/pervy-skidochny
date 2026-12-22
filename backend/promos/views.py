@@ -68,11 +68,13 @@ def promo_list(request):
     q = (request.query_params.get("q") or "").strip()
     if q:
         # Транслит + синонимы: «такси» находит Kiwi Taxi, «sushi» — Суши Мастер.
+        # Ищем по нормализованным индексам (нижний регистр): на SQLite кириллица
+        # в LIKE регистрозависима, и icontains по исходным полям ловил «суши»
+        # только при точном совпадении регистра.
         cond = Q()
         for term in expand_query(q):
-            cond |= (Q(title__icontains=term) | Q(code__icontains=term)
-                     | Q(store__name__icontains=term) | Q(store__title__icontains=term)
-                     | Q(store__description__icontains=term))
+            low = term.lower()
+            cond |= (Q(search_text__contains=low) | Q(store__search_text__contains=low))
         qs = qs.filter(cond)
     bucket = request.query_params.get("bucket") or ""
     if bucket:

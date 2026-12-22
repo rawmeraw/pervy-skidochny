@@ -61,6 +61,16 @@ CITIES_BY_OFFER_ID = {
 }
 
 
+def _norm(text: str) -> str:
+    """Текст для поиска: нижний регистр и один пробел между словами.
+
+    Нужен потому, что SQLite сворачивает регистр в LIKE только для ASCII:
+    `icontains` по кириллице там регистрозависим («Суши» ≠ «суши»), и
+    ?q=суши не находил «Суши Мастер». Держим нормализованную копию полей.
+    """
+    return " ".join(str(text or "").lower().split())
+
+
 class Store(models.Model):
     name = models.CharField("Магазин (домен из сети)", max_length=200)
     # Витринное имя бренда: и Advcake, и Admitad отдают name=домен
@@ -80,6 +90,8 @@ class Store(models.Model):
     external_id = models.CharField("ID в сети", max_length=80, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    # Нормализованный поисковый текст (см. _norm): имя, домен, описание, категория.
+    search_text = models.CharField("Поисковый индекс", max_length=1200, blank=True, default="", editable=False)
 
     class Meta:
         verbose_name = "Магазин"
@@ -96,6 +108,9 @@ class Store(models.Model):
     def display(self) -> str:
         """Как показывать бренд в витрине: русское имя, а домен — уточнением."""
         return self.title or self.name
+
+    def refresh_search_text(self) -> None:
+        self.search_text = _norm(" ".join([self.title, self.name, self.description, self.category]))
 
     def save(self, *args, **kwargs):
         # Слаг обязан быть уникален, а варианты одного бренда
@@ -115,6 +130,10 @@ class Store(models.Model):
             self.bucket = bucket_for(self.name, self.category)
         if not self.cities:
             self.cities = CITIES_BY_OFFER_ID.get(int(self.external_id) if str(self.external_id).isdigit() else -1, ["Вся Россия"])
+        self.refresh_search_text()
+        fields = kwargs.get("update_fields")
+        if fields is not None:
+            kwargs["update_fields"] = set(fields) | {"search_text"}
         super().save(*args, **kwargs)
 
 
@@ -152,6 +171,8 @@ class Promo(models.Model):
     reusable = models.BooleanField("Многоразовый код", default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    # Нормализованный поисковый текст по акции и магазину (см. _norm).
+    search_text = models.CharField("Поисковый индекс", max_length=2000, blank=True, default="", editable=False)
 
     class Meta:
         verbose_name = "Промокод"
@@ -160,6 +181,17 @@ class Promo(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["source", "external_id"], condition=~models.Q(external_id=""), name="uniq_promo_source_ext"),
         ]
+
+    def refresh_search_text(self) -> None:
+        """Собрать поисковый индекс акции (магазин ищется по своему индексу)."""
+        self.search_text = _norm(" ".join([self.title, self.code, self.discount_label]))
+
+    def save(self, *args, **kwargs):
+        self.refresh_search_text()
+        fields = kwargs.get("update_fields")
+        if fields is not None:
+            kwargs["update_fields"] = set(fields) | {"search_text"}
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.store} — {self.title[:60]}"

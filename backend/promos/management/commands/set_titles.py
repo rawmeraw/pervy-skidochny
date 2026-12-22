@@ -34,8 +34,9 @@ class Command(BaseCommand):
             want = STORE_TITLES[name]
             if store.title != want:
                 store.title = want
+                store.refresh_search_text()
                 objs.append(store)
-        Store.objects.bulk_update(objs, ["title"], batch_size=200)
+        Store.objects.bulk_update(objs, ["title", "search_text"], batch_size=200)
 
         live = [s for s in stores if s.promos.filter(is_active=True).exists()]
         named = sum(1 for s in live if s.title or s.name in STORE_TITLES)
