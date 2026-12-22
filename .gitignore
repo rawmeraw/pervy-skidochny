@@ -9,3 +9,4 @@ frontend/.env.local
 .DS_Store
 backend/staticfiles/
 frontend/.env.production
+frontend/tsconfig.tsbuildinfo
