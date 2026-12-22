@@ -20,14 +20,45 @@ export function PromoCard({ item }: { item: PromoItem }) {
         </Link>
         {item.kind === "promo" ? (
           <span className={`badge${dl <= 14 ? " badge-soon" : ""}`}>
-            {item.date_end ? `до ${item.date_end}` : "актуален"}
-            {dl >= 0 && dl <= 14 ? ` · ${dl} дн.` : ""}
+            {item.date_end ? (
+              <>
+                <svg
+                  className="badge-clock"
+                  width="11"
+                  height="11"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+                {dl >= 0 ? `${dl} дн.` : "истёк"}
+              </>
+            ) : (
+              "актуален"
+            )}
           </span>
         ) : (
           <span className="badge">акция</span>
         )}
       </div>
       <div className="discount">{item.discount}</div>
+      {item.audience === "new" ? (
+        <span className="aud-chip">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M19 8v6" />
+            <path d="M22 11h-6" />
+          </svg>
+          Только для новых
+        </span>
+      ) : null}
       <p className="title">{item.title}</p>
       <p className="meta">
         {item.bucket} · {cityLabel}

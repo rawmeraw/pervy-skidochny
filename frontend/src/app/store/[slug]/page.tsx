@@ -22,6 +22,7 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
         {store.bucket} · {store.cities.length <= 1 ? store.cities[0] : "Вся Россия и ещё " + (store.cities.length - 1) + " гор."}
         {" · "}активных предложений: {store.items.length}
       </p>
+      {store.description ? <p className="store-about">{store.description}</p> : null}
       {store.items.length === 0 ? (
         <p className="empty">Сейчас активных предложений нет — загляни позже.</p>
       ) : (

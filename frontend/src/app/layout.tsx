@@ -10,6 +10,9 @@ const mono = JetBrains_Mono({ subsets: ["latin", "cyrillic"], variable: "--font-
 export const metadata: Metadata = {
   title: { default: "Первый Скидочный — промокоды и халява магазинов", template: "%s — Первый Скидочный" },
   description: "Актуальные промокоды и скидки супермаркетов, доставки, маркетплейсов и сервисов: поиск по магазину и городу, проверка по сроку действия.",
+  // Верификация площадки discountfirst.ru в Admitad (Mitgo): без неё сеть не
+  // подтверждает владение доменом и не открывает выплаты по офферам.
+  other: { "mitgo-verification": "ba52bda4-4c54-4c25-a414-01eabe5f87fc" },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
