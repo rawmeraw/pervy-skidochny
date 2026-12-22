@@ -1,0 +1,118 @@
+"""Публичное API «Первого Скидочного» + /go-редирект со счётчиком кликов."""
+from datetime import date
+
+from django.db.models import Count, F, Q
+from django.http import HttpResponseRedirect
+from django.shortcuts import get_object_or_404
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+
+from .models import Promo, Store
+
+
+def promo_dict(p: Promo) -> dict:
+    return {
+        "id": p.id,
+        "kind": "promo" if p.has_code else "offer",
+        "store": p.store.name,
+        "store_slug": p.store.slug,
+        "store_website": p.store.website,
+        "title": p.title,
+        "code": p.code,
+        "discount": p.discount_label,
+        "discount_value": p.discount_value,
+        "discount_type": p.discount_type,
+        "date_end": p.date_end.isoformat() if p.date_end else "",
+        "url": p.url,
+        "go_url": f"/go/{p.id}/",
+        "category": p.store.category or p.store.bucket,
+        "cat_alias": p.store.cat_alias,
+        "bucket": p.store.bucket,
+        "cities": p.store.cities or ["Вся Россия"],
+        "source": p.source,
+        "used_7d": p.used_7d,
+        "clicks": p.clicks,
+        "copies": p.copies,
+    }
+
+
+@api_view(["GET"])
+def promo_list(request):
+    qs = Promo.objects.select_related("store").filter(is_active=True)
+    today = date.today()
+    qs = qs.filter(Q(date_end__isnull=True) | Q(date_end__gte=today))
+    q = (request.query_params.get("q") or "").strip()
+    if q:
+        qs = qs.filter(Q(title__icontains=q) | Q(code__icontains=q) | Q(store__name__icontains=q))
+    bucket = request.query_params.get("bucket") or ""
+    if bucket:
+        qs = qs.filter(store__bucket=bucket)
+    city = request.query_params.get("city") or ""
+    if city:
+        qs = qs.filter(store__cities__contains=city) if city != "Вся Россия" else qs
+    if request.query_params.get("has_code") == "1":
+        qs = qs.exclude(code="").exclude(code__isnull=True)
+    ordering = request.query_params.get("ordering") or "popular"
+    if ordering == "expiring":
+        qs = qs.order_by("date_end", "-discount_value")
+    elif ordering == "discount":
+        qs = qs.order_by("-discount_value", "-used_7d")
+    else:
+        qs = qs.order_by(F("used_7d").desc(nulls_last=True), "-clicks", "-copies")
+    items = [promo_dict(p) for p in qs[:500]]
+    return Response({"count": len(items), "items": items})
+
+
+@api_view(["GET"])
+def promo_detail(request, pk: int):
+    p = get_object_or_404(Promo.objects.select_related("store"), pk=pk, is_active=True)
+    return Response(promo_dict(p))
+
+
+@api_view(["GET"])
+def store_detail(request, slug: str):
+    s = get_object_or_404(Store, slug=slug)
+    today = date.today()
+    promos = s.promos.filter(is_active=True).filter(Q(date_end__isnull=True) | Q(date_end__gte=today))
+    return Response({
+        "name": s.name, "slug": s.slug, "category": s.category, "bucket": s.bucket,
+        "cities": s.cities or ["Вся Россия"], "website": s.website,
+        "items": [promo_dict(p) for p in promos],
+    })
+
+
+@api_view(["GET"])
+def meta(request):
+    today = date.today()
+    base = Promo.objects.filter(is_active=True).filter(Q(date_end__isnull=True) | Q(date_end__gte=today))
+    buckets = (Store.objects.filter(promos__in=base).values("bucket")
+               .annotate(n=Count("promos", distinct=True)).order_by("bucket"))
+    cities = set()
+    for c in Store.objects.filter(promos__in=base).values_list("cities", flat=True):
+        cities.update(c or [])
+    featured_qs = (base.exclude(code="").select_related("store")
+                   .order_by("-discount_value", "date_end").first())
+    return Response({
+        "count": base.count(),
+        "with_code": base.exclude(code="").count(),
+        "stores": Store.objects.filter(promos__in=base).distinct().count(),
+        "buckets": [{"name": b["bucket"] or "Прочее", "count": b["n"]} for b in buckets],
+        "cities": sorted(cities, key=lambda c: (0 if c == "Вся Россия" else 1, c)),
+        "featured": promo_dict(featured_qs) if featured_qs else None,
+        "generated": today.isoformat(),
+    })
+
+
+@api_view(["POST"])
+def copy_promo(request, pk: int):
+    p = get_object_or_404(Promo, pk=pk, is_active=True)
+    Promo.objects.filter(pk=p.pk).update(copies=F("copies") + 1)
+    return Response({"ok": True, "code": p.code})
+
+
+def go_redirect(request, pk: int):
+    """Клик по партнёрской ссылке: счётчик + 302 на URL рекламодателя."""
+    p = get_object_or_404(Promo, pk=pk)
+    Promo.objects.filter(pk=p.pk).update(clicks=F("clicks") + 1)
+    target = p.url or p.store.website or "/"
+    return HttpResponseRedirect(target)

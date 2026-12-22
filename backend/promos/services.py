@@ -1,0 +1,181 @@
+"""Импорт источников в Store/Promo. Механика — как в gdecourse/permlive:
+Advcake /promocodes + /offers (ключ pass=), Admitad /coupons (scope=coupons).
+"""
+import logging
+from datetime import date
+
+import requests
+from django.conf import settings
+
+from .models import CITIES_BY_OFFER_ID, Promo, Store, bucket_for, slugify
+
+logger = logging.getLogger(__name__)
+
+
+def _parse_date(value: str):
+    try:
+        return date.fromisoformat((value or "")[:10]) if value else None
+    except ValueError:
+        return None
+
+
+def _disc(p: dict):
+    d, t = p.get("discount"), p.get("discount_type") or ""
+    if d and "percent" in t:
+        return f"−{int(d)}%", int(d), "percent"
+    if d and "rub" in t:
+        return f"−{int(d):,} ₽".replace(",", " "), int(d), "rub"
+    return (p.get("short_name") or "Скидка").strip(), 0, t
+
+
+def _store(source, external_id, name, category="", cat_alias="", website=""):
+    ext = str(external_id or "")
+    store, _ = Store.objects.get_or_create(
+        source=source, external_id=ext,
+        defaults={"name": name, "bucket": bucket_for(name, category)},
+    )
+    changed = False
+    for field, value in [("name", name), ("category", category), ("cat_alias", cat_alias), ("website", website)]:
+        if value and getattr(store, field) != value:
+            setattr(store, field, value); changed = True
+    if not store.bucket:
+        store.bucket = bucket_for(name, category); changed = True
+    if ext.isdigit() and int(ext) in CITIES_BY_OFFER_ID and (not store.cities):
+        store.cities = CITIES_BY_OFFER_ID[int(ext)]; changed = True
+    if changed:
+        store.save()
+    return store
+
+
+def _promo(source, external_id, store, title, code, p, url, active=True):
+    label, value, dtype = _disc(p)
+    _, created = Promo.objects.update_or_create(
+        source=source, external_id=str(external_id or ""),
+        defaults={
+            "store": store, "title": (title or label)[:400], "code": (code or "").strip(),
+            "discount_label": label, "discount_value": value, "discount_type": dtype,
+            "date_start": _parse_date(p.get("date_start") or ""), "date_end": _parse_date(p.get("date_end") or ""),
+            "url": (url or "")[:1500], "is_active": active,
+            "used_7d": p.get("used_7d") if isinstance(p.get("used_7d"), int) else None,
+        },
+    )
+    return created
+
+
+def _fetch_advcake(path, key, extra=None):
+    out, offset = [], 0
+    while True:
+        params = {"pass": key, "limit": 100, "offset": offset, **(extra or {})}
+        resp = requests.get(f"https://api.advcake.com/{path}", params=params, timeout=30)
+        resp.raise_for_status()
+        data = resp.json()
+        if not data.get("success"):
+            raise RuntimeError(str(data)[:300])
+        batch = data.get("data") or []
+        out.extend(batch); offset += len(batch)
+        if not batch or offset >= (data.get("total") or 0):
+            return out
+
+
+def import_advcake() -> dict:
+    key = settings.CAKE_API_KEY
+    if not key:
+        raise RuntimeError("CAKE_API_KEY не задан")
+    today = date.today()
+    offers = _fetch_advcake("offers", key, {"with_landings": 1})
+    promos = _fetch_advcake("promocodes", key)
+    by_id = {}
+    for o in offers:
+        cat = o.get("category") or {}
+        by_id[o["id"]] = _store("advcake", o["id"], o.get("name") or str(o["id"]),
+                                cat.get("name") or "", cat.get("alias") or "", o.get("website_url") or "")
+    created = updated = skipped = 0
+    seen_offer_ids = set()
+    for p in promos:
+        if not p.get("active"):
+            skipped += 1; continue
+        end = _parse_date(p.get("date_end") or "")
+        if end and end < today:
+            skipped += 1; continue
+        store = by_id.get(p.get("offer_id"))
+        if store is None:
+            store = _store("advcake", p.get("offer_id"), p.get("offer_name") or "?", website=p.get("offer_url") or "")
+            by_id[p.get("offer_id")] = store
+        if _promo("advcake", p.get("id"), store, p.get("short_name") or p.get("description"),
+                  p.get("name") or "", p, p.get("referral_link") or p.get("offer_url") or ""):
+            created += 1
+        else:
+            updated += 1
+        seen_offer_ids.add(p.get("offer_id"))
+    # Офферы без купонов — карточками «скидка по ссылке».
+    for o in offers:
+        if o["id"] in seen_offer_ids:
+            continue
+        land = next((l for l in sorted(o.get("landings") or [], key=lambda x: x.get("id") or 0)
+                     if (l.get("link") or "").strip()), None)
+        url = (land or {}).get("link") or o.get("website_url") or ""
+        if _promo("advcake", f"offer-{o['id']}", by_id[o["id"]],
+                  (o.get("description") or o.get("name") or "")[:400], "", {}, url):
+            created += 1
+        else:
+            updated += 1
+    # Протухшие/отключённые в API — выключаем локально.
+    live_ext = {str(p["id"]) for p in promos if p.get("active") and not ((_parse_date(p.get("date_end") or "") or today) < today)}
+    live_ext |= {f"offer-{o['id']}" for o in offers if o["id"] not in seen_offer_ids}
+    Promo.objects.filter(source="advcake", is_active=True).exclude(external_id__in=live_ext).update(is_active=False)
+    return {"offers": len(offers), "promocodes": len(promos), "created": created, "updated": updated, "skipped": skipped}
+
+
+def _admitad_token() -> str:
+    resp = requests.post("https://api.admitad.com/token/", data={
+        "client_id": settings.ADMITAD_CLIENT_ID, "client_secret": settings.ADMITAD_CLIENT_SECRET,
+        "grant_type": "client_credentials", "scope": "coupons",
+    }, timeout=25)
+    resp.raise_for_status()
+    return resp.json()["access_token"]
+
+
+def import_admitad() -> dict:
+    if not (settings.ADMITAD_CLIENT_ID and settings.ADMITAD_CLIENT_SECRET):
+        raise RuntimeError("ADMITAD_CLIENT_ID/SECRET не заданы")
+    token = _admitad_token()
+    today = date.today()
+    created = updated = skipped = 0
+    offset = 0
+    while True:
+        resp = requests.get("https://api.admitad.com/coupons/", params={"limit": 100, "offset": offset},
+                            headers={"Authorization": f"Bearer {token}"}, timeout=30)
+        resp.raise_for_status()
+        data = resp.json()
+        batch = data.get("results") or []
+        for c in batch:
+            if (c.get("status") or "") != "active":
+                skipped += 1; continue
+            end = _parse_date(c.get("date_end") or "")
+            if end and end < today:
+                skipped += 1; continue
+            camp = c.get("campaign") or {}
+            store = _store("admitad", camp.get("id"), camp.get("name") or "?",
+                           website=camp.get("site_url") or "")
+            code = ""
+            for f in ("code", "promocode", "promo_code"):
+                if c.get(f):
+                    code = str(c[f]); break
+            disc = c.get("discount")
+            p_like = {"discount": "".join(ch for ch in str(disc or "") if ch.isdigit()) or None,
+                      "discount_type": "percent" if disc and "%" in str(disc) else "", "short_name": c.get("short_name")}
+            url = c.get("link") or c.get("url") or camp.get("site_url") or ""
+            # /coupons/ не отдаёт ни код, ни трекинговую ссылку — её даёт
+            # только генерация deeplink (scope links приложению не выдан).
+            # Без неё карточка не публикуется: вести «партнёрскую» кнопку
+            # просто на сайт магазина нельзя.
+            tracked = bool(code or c.get("link") or c.get("url"))
+            if _promo("admitad", c.get("id"), store, c.get("short_name") or c.get("description") or c.get("name"),
+                      code, p_like, url, active=tracked):
+                created += 1
+            else:
+                updated += 1
+        offset += len(batch)
+        if not batch or offset >= (data.get("_meta") or {}).get("count", 0):
+            break
+    return {"created": created, "updated": updated, "skipped": skipped}
