@@ -63,3 +63,7 @@ if not DEBUG:
 CAKE_API_KEY = os.environ.get("CAKE_API_KEY", "")
 ADMITAD_CLIENT_ID = os.environ.get("ADMITAD_CLIENT_ID", "")
 ADMITAD_CLIENT_SECRET = os.environ.get("ADMITAD_CLIENT_SECRET", "")
+# Экспорт купонов из кабинета веб-мастера (личный URL с токеном). Нужен потому, что
+# REST /coupons/ отдаёт метаданные без кода и без трекинг-ссылки, а scope `links`
+# (генерация deeplink) приложению не выдан: админка показывает только «Список купонов».
+ADMITAD_EXPORT_URL = os.environ.get("ADMITAD_EXPORT_URL", "")

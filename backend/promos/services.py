@@ -1,9 +1,12 @@
-"""Импорт источников в Store/Promo. Механика — как в gdecourse/permlive:
-Advcake /promocodes + /offers (ключ pass=), Admitad /coupons (scope=coupons).
+"""Импорт источников в Store/Promo. Advcake — REST API (/promocodes, /offers);
+Admitad — личный экспорт-фид купонов (у API-приложения нет scope links, см. ниже).
 """
+import csv
+import io
 import logging
 import re
 from datetime import date
+from urllib.parse import urlparse
 
 import requests
 from django.conf import settings
@@ -32,14 +35,24 @@ def _disc(p: dict):
     return (p.get("short_name") or "Скидка").strip(), 0, t
 
 
-_CODE_PLACEHOLDER = re.compile(r"^(?:adv ?cake|adcake|adv|test\d*|demo|промокод|код|coupon|x+|-+|null|undefined)$", re.I)
+_CODE_PLACEHOLDER = re.compile(
+    r"^(?:adv ?cake|adcake|admitad|adv|test\d*|demo|промокод|код|coupon|null|undefined|"
+    r"not ?required|не ?требуется|без ?кода|нет|no|n/?a|x+|-+)$",
+    re.I,
+)
+# Admitad пишет в поле кода «admi_fri_*»: звёздочка — это шаблон, а не символ
+# промокода. Скопированный «admi_fri_*» в корзине не работает, поэтому такие
+# коды не показываем: карточка остаётся со ссылкой и подписью акции.
+_CODE_WILDCARD = re.compile(r"[*?{}]")
 
 
 def _clean_code(code: str) -> str:
-    """Advcake отдаёт в поле кода заглушку «advcake» — не выдуманный, но нерабочий
-    набор символов. Копировать его как промокод нельзя: показываем карточку
-    без кода (кнопка «Забрать скидку» остаётся)."""
+    """Advcake отдаёт в поле кода заглушку «advcake», Admitad — «Not required».
+    Копировать их как промокод нельзя: показываем карточку без кода (кнопка
+    «Забрать скидку» остаётся)."""
     clean = " ".join((code or "").split()).strip()
+    if _CODE_WILDCARD.search(clean):
+        return ""
     return "" if _CODE_PLACEHOLDER.match(clean) else clean
 
 
@@ -208,9 +221,33 @@ def _store(source, external_id, name, category="", cat_alias="", website="", des
     return store
 
 
+# Суммы, которые называет сама карточка: «−20 000 руб. на программы с ВУЗами».
+_STATED_RUB = re.compile(r"(\d[\d\s]{0,9})\s*(?:руб|₽)", re.I)
+_STATED_PCT = re.compile(r"(\d{1,3})\s*%")
+
+
+def _clamp_disc(value: int, dtype: str, text: str) -> int:
+    """Сеть ставит в discount максимум по всем акциям оффера, а карточка описывает
+    одну из них: у Нетологии бейдж был −30 000 ₽ при тексте «−20 000 руб. на
+    программы с ВУЗами», и «Халява дня» на витрине обещала больше, чем давала.
+    Число из текста карточки сильнее — бейдж не может его превышать."""
+    if not value or not text:
+        return value
+    if dtype == "rub":
+        nums = [int(m.group(1).replace(" ", "")) for m in _STATED_RUB.finditer(text)]
+    elif dtype in ("percent", "cashback"):
+        nums = [int(m.group(1)) for m in _STATED_PCT.finditer(text) if 0 < int(m.group(1)) <= 100]
+    else:
+        return value
+    return min(value, max(nums)) if nums else value
+
+
 def _promo(source, external_id, store, title, code, p, url, active=True):
-    label, value, dtype = _disc(p)
     code = _clean_code(code)
+    label, value, dtype = _disc(p)
+    stated = _clamp_disc(value, dtype, _promo_text(p, code, title))
+    if stated != value:
+        label, value, dtype = _disc({**p, "discount": str(stated), "discount_type": dtype})
     _, created = Promo.objects.update_or_create(
         source=source, external_id=str(external_id or ""),
         defaults={
@@ -310,61 +347,362 @@ def import_advcake() -> dict:
             "skipped": skipped, "offer_cards": len(created_offers)}
 
 
-def _admitad_token() -> str:
-    resp = requests.post("https://api.admitad.com/token/", data={
-        "client_id": settings.ADMITAD_CLIENT_ID, "client_secret": settings.ADMITAD_CLIENT_SECRET,
-        "grant_type": "client_credentials", "scope": "coupons",
-    }, timeout=25)
-    resp.raise_for_status()
-    return resp.json()["access_token"]
+# --- Экспорт купонов Admitad (CSV из кабинета веб-мастера) ---
+
+# REST /coupons/ отдаёт метаданные без кода и без трекинг-ссылки, а scope `links`
+# (генерация deeplink) приложению не выдан — в кабинете у приложения только
+# «Список купонов». Зато у веб-мастера есть личный экспорт-фид, где есть и код
+# (promocode), и трекинг-ссылка (gotolink). Его и импортируем: ADMITAD_EXPORT_URL.
+CYRILLIC = re.compile(r"[а-яё]", re.I)
+RU_DOMAIN = re.compile(r"\.(?:ru|рф|su)(?:/|$)", re.I)
+# «AliExpress WW», «ITab RU», «Harfington Many GEOs», «OnePlus [CPS] ID» —
+# гео-хвосты к бренду не относятся и на витрине выглядят мусором.
+_GEO_NOISE = re.compile(
+    r"[\s_\[(]+(?:ww|ru|by|kz|ua|pl|hu|cz|de|fr|es|it|id|in|ae|sa|eu|us|uk|nl|global|"
+    r"worldwide|many\s+geos?|cps|ww\s*cps)\b[\)\]]*\s*$",
+    re.I,
+)
 
 
-def import_admitad() -> dict:
-    if not (settings.ADMITAD_CLIENT_ID and settings.ADMITAD_CLIENT_SECRET):
-        raise RuntimeError("ADMITAD_CLIENT_ID/SECRET не заданы")
-    token = _admitad_token()
-    today = date.today()
-    created = updated = skipped = 0
-    offset = 0
+def _brand_name(name: str) -> str:
+    """«AliExpress WW» → «AliExpress», «Интернет-магазин «билайн»» — как есть."""
+    n = " ".join((name or "").split()).strip()
     while True:
-        resp = requests.get("https://api.admitad.com/coupons/", params={"limit": 100, "offset": offset},
-                            headers={"Authorization": f"Bearer {token}"}, timeout=30)
-        resp.raise_for_status()
-        data = resp.json()
-        batch = data.get("results") or []
-        for c in batch:
-            if (c.get("status") or "") != "active":
-                skipped += 1; continue
-            end = _parse_date(c.get("date_end") or "")
+        stripped = _GEO_NOISE.sub("", n).strip()
+        if not stripped or stripped == n:
+            return n or (name or "").strip()
+        n = stripped
+
+
+def _feed_domain(url: str) -> str:
+    net = (urlparse(url or "").netloc or "").lower()
+    return net[4:] if net.startswith("www.") else net
+
+
+# «Международные» TLD: бренд живёт на алиexpress.com, а покупателю из России
+# открывается aliexpress.ru — это один магазин, а не два.
+_GLOBAL_TLDS = {"com", "net", "org", "info", "eu", "pro", "online", "press", "shop",
+                "store", "biz", "academy", "diet", "io", "me", "dev", "app"}
+# Страновые домены кампаний: Rulez.by, sz.kz, doctorslon.kz, travelking.pl. Промокод
+# из них не сработать у покупателя из РФ, а «скидка на Kazakhstan» на витрине — обман.
+_COUNTRY_TLDS = {"kz", "by", "ua", "pl", "tr", "hu", "cz", "sk", "de", "at", "ch", "fr", "es",
+                 "it", "pt", "nl", "be", "se", "no", "dk", "fi", "gr", "ro", "bg", "rs", "ae",
+                 "sa", "qa", "il", "za", "br", "mx", "ar", "cl", "us", "ca", "in", "id", "my",
+                 "sg", "th", "vn", "jp", "kr", "hk", "tw", "au", "nz", "mx"}
+
+
+def _domain_parts(url: str) -> tuple[str, str]:
+    """«tyumen.sushi-master.ru» → («sushi-master», «ru»)."""
+    labels = _feed_domain(url).split(".")
+    if len(labels) < 2:
+        return labels[0] if labels and labels[0] else "", ""
+    return labels[-2], labels[-1]
+
+
+def _store_by_domain(url: str):
+    """Один бренд может быть и в Advcake, и в Admitad (AliExpress, Суши Мастер,
+    Билайн, Eduson, mi-shop): карточки должны лежать на одной странице магазина,
+    иначе витрина покажет два одинаковых бренда с разными названиями.
+
+    Ищем по корню домена, а не по всей строке: у Admitad сайт кампании
+    «aliexpress.com», а сеть Advcake даёт «aliexpress.ru»; у «Суши Мастер» в фиде
+    региональный поддомен tyumen.sushi-master.ru.
+    """
+    label, tld = _domain_parts(url)
+    if not label:
+        return None
+    hit = Store.objects.filter(website__icontains=f"{label}.{tld}").first() if tld else None
+    if hit:
+        return hit
+    # Разные TLD одного бренда: спортивно-техническая зона (.com у бренда, .ru у
+    # витрины) — объединяем, страновые домены отсекает фильтр кампаний выше.
+    if tld in _GLOBAL_TLDS:
+        return Store.objects.filter(website__icontains=f"{label}.").first()
+    return None
+
+
+def _feed_disc(value: str):
+    """«10%» → (10, percent), «1 000 ₽» → (1000, rub), пусто → (0, '')."""
+    v = " ".join(str(value or "").split())
+    n = int(re.sub(r"\D", "", v) or 0)
+    if "%" in v:
+        return n, "percent"
+    if "₽" in v or "руб" in v.lower():
+        return n, "rub"
+    return n, ""
+
+
+def _is_ru_campaign(rows: list[dict]) -> bool:
+    """Витрина про русские скидки, а фид отдаёт всё: «ES Brand day: get €2…»,
+    Sunsky с кодами на чешские цвета чехлов, Travelking PL. Кампанию берём, если
+    в ней есть кириллица, ₽ в скидке или домен .ru — и не берём, если сайт
+    кампании живёт на страновом домене другой страны."""
+    label, tld = _domain_parts(rows[0].get("site") or "")
+    if tld in _COUNTRY_TLDS:
+        return False
+    for r in rows:
+        if (CYRILLIC.search(f"{r.get('name') or ''} {r.get('description') or ''}")
+                or "₽" in (r.get("discount") or "")
+                or RU_DOMAIN.search(r.get("site") or "")):
+            return True
+    return False
+
+
+def _collapse_coupons(rows: list[dict]) -> list[dict]:
+    """Один код на десятки товарных позиций — одна акция, а не двадцать карточек
+    (Sunsky: 66 чехлов iPhone с одним кодом EDA0104527). С кодом схлопываем по
+    коду, без кода — по названию акции; из группы берём русскоязычную строку."""
+    groups: dict[str, dict] = {}
+    for r in rows:
+        code = _clean_code(r.get("promocode") or "")
+        key = code.lower() or " ".join((r.get("name") or "").lower().split())
+        cur = groups.get(key)
+        prefer = 1 if CYRILLIC.search(r.get("name") or "") else 0
+        if cur is None or prefer > (1 if CYRILLIC.search(cur.get("name") or "") else 0):
+            groups[key] = r
+    return list(groups.values())
+
+
+# Категории Admitad приходят по-английски («Personal Care & Pharmacy») — без
+# маппинга они протекают в чипы витрины рядом с русскими направлениями.
+ADMITAD_CATEGORIES = {
+    "food": "Доставка еды",
+    "computers & electronics": "Техника и электроника",
+    "personal care & pharmacy": "Красота и здоровье",
+    "toys, kids & babies": "Маркетплейсы и магазины",
+    "gifts & flowers": "Маркетплейсы и магазины",
+    "clothing": "Одежда и обувь",
+    "watches & jewelry": "Маркетплейсы и магазины",
+    "sports & recreation": "Маркетплейсы и магазины",
+    "services": "Услуги",
+    "diy, garden": "Дом и мебель",
+    "homeware": "Дом и мебель",
+    "tours & travels": "Путешествия",
+    "hobby & stationery": "Маркетплейсы и магазины",
+}
+
+
+def _feed_label(r: dict, value: int) -> str:
+    """Подпись выгоды, когда числа в фиде нет. Поле types у Admitad ненадёжно:
+    Adminvps помечает «Gift for an order» обычный переезд хостинга. Поэтому
+    «Подарок» ставим только когда о подарке сказано в самом названии."""
+    if value:
+        return ""
+    types = (r.get("types") or "").lower()
+    name = (r.get("name") or "").lower()
+    if "free delivery" in types and "order discount" not in types:
+        return "Бесплатная доставка"
+    if "подарок" in name or "в подарок" in name:
+        return "Подарок"
+    if "бесплатн" in name:
+        return "Бесплатно"
+    return "Акция"
+
+
+def _coupon_rank(r: dict):
+    """Кто попадёт в лимит на кампанию: сначала с кодом, потом с большей скидкой,
+    потом то, что скоро закончится (акция «горит» полезнее вечной)."""
+    code = _clean_code(r.get("promocode") or "")
+    value, _ = _feed_disc(r.get("discount"))
+    end = _parse_date(r.get("date_end") or "")
+    days_left = (end - date.today()).days if end else 9999
+    return (bool(code), value, -days_left)
+
+
+def _admitad_bucket(categories: str) -> str:
+    """«Services, New Year 2027» → первый узнаваемый бакет, иначе «Прочее»."""
+    for part in (categories or "").split(","):
+        mapped = ADMITAD_CATEGORIES.get(part.strip().lower())
+        if mapped:
+            return mapped
+    return "Прочее"
+
+
+def _is_ru_row(r: dict) -> bool:
+    """Внутри одной кампании лежат купоны чужих гео: «ES Brand day: get €2…»,
+    «%70`e varan indirimler» (Turkish), «UK New User codes: £7-£4», служебные
+    строки Advcake-типа «Home page (Smart links)». Витрина про русские скидки,
+    поэтому публикуем только строку с русским текстом и без чужой валюты."""
+    text = f"{r.get('name') or ''} {r.get('description') or ''}"
+    if not CYRILLIC.search(text):
+        return False
+    if re.search(r"[$€£¥₩]", text):
+        return False
+    return not re.search(
+        r"\b(?:uah|huf|czk|pln|ron|kzt|gbp|eur|usd|mdl|rsd|sek|nok|jpy|krw|idr|thb|inr|try)\b"
+        r"|\b(?:uk|us|usa|ca|au|es|pt|it|de|fr|pl|cz|nl|be|ua|hu|ro|kz|by|ae|in|id|sa|tr|jp|kr|il|vn|my|sg|worldwide|europe)\b",
+        text, re.I,
+    )
+
+
+def _coupon_rank(r: dict):
+    """Кто попадёт в лимит на кампанию: сначала с кодом, потом с большей скидкой,
+    потом то, что скоро закончится (акция «горит» полезнее вечной)."""
+    code = _clean_code(r.get("promocode") or "")
+    value, _ = _feed_disc(r.get("discount"))
+    end = _parse_date(r.get("date_end") or "")
+    days_left = (end - date.today()).days if end else 9999
+    return (bool(code), value, -days_left)
+
+
+def _admitad_active_ids(export_url: str) -> set[str] | None:
+    """ID кампаний, которые реально подключены к площадке (connection_status=active).
+
+    Экспорт-фид обычно успевает почиститься, когда рекламодатель отключает
+    веб-мастера, но не гарантировано: «Square Many GEOs» прислала письмо о
+    прекращении сотрудничества (нарушение правил PopUp/ClickUnder), и крутить её
+    купоны после такого — риск для аккаунта. Статус берём из API (scope
+    advcampaigns_for_website выдан), id площадки парсим из самого URL фида, чтобы
+    они не могли разойтись. None — проверка недоступна (нет кредитов или сеть не
+    ответила): импорт не роняем, но и молча публикуем только то, что в фиде.
+    """
+    if not (settings.ADMITAD_CLIENT_ID and settings.ADMITAD_CLIENT_SECRET):
+        return None
+    m = re.search(r"/websites/(\d+)/", export_url or "")
+    if not m:
+        logger.warning("Admitad: не удалось определить id площадки из ADMITAD_EXPORT_URL")
+        return None
+    try:
+        token = requests.post("https://api.admitad.com/token/", data={
+            "client_id": settings.ADMITAD_CLIENT_ID, "client_secret": settings.ADMITAD_CLIENT_SECRET,
+            "grant_type": "client_credentials", "scope": "advcampaigns_for_website",
+        }, timeout=25).json()["access_token"]
+        active, offset = set(), 0
+        while True:
+            resp = requests.get(f"https://api.admitad.com/advcampaigns/website/{m.group(1)}/",
+                                params={"limit": 100, "offset": offset},
+                                headers={"Authorization": f"Bearer {token}"}, timeout=30)
+            resp.raise_for_status()
+            data = resp.json()
+            batch = data.get("results") or []
+            for c in batch:
+                if c.get("connection_status") == "active":
+                    active.add(str(c.get("id")))
+            offset += len(batch)
+            if not batch or offset >= (data.get("_meta") or {}).get("count", 0):
+                break
+        return active
+    except (requests.RequestException, KeyError, ValueError) as exc:
+        logger.warning("Admitad: статусы подключений недоступны (%s), полагаемся на фид", exc)
+        return None
+
+
+def import_admitad(per_campaign: int = 8) -> dict:
+    """Импорт купонов Admitad из личного экспорт-фида (см. ADMITAD_EXPORT_URL)."""
+    url = settings.ADMITAD_EXPORT_URL
+    if not url:
+        raise RuntimeError("ADMITAD_EXPORT_URL не задан (личный экспорт купонов из кабинета Admitad)")
+    resp = requests.get(url, timeout=90)
+    resp.raise_for_status()
+    resp.encoding = "utf-8-sig"
+    rows = list(csv.DictReader(io.StringIO(resp.text), delimiter=";"))
+    today = date.today()
+    active_ids = _admitad_active_ids(url)
+
+    by_camp: dict[str, list[dict]] = {}
+    for r in rows:
+        cid = (r.get("advcampaign_id") or "").strip()
+        if cid:
+            by_camp.setdefault(cid, []).append(r)
+
+    stores = {}
+    created = updated = skipped = 0
+    live_ids = set()
+    seen_cards = set()
+    seen_titles = set()
+    not_connected = 0
+    # Одну и ту же акцию рекламодатель раздаёт через обе сети (Билайн «Приз2026»
+    # есть и в Advcake, и в Admitad): вторая карточка с тем же кодом — это дубль
+    # на витрине, а не новый купон. Advcake импортируется раньше, уступаем ему.
+    taken_codes = set()
+    for p in Promo.objects.filter(is_active=True).exclude(source="admitad"):
+        if p.code:
+            taken_codes.add((p.store_id, p.code.lower()))
+        seen_titles.add((p.store_id, " ".join(p.title.split()).lower()))
+    for cid, camp_rows in by_camp.items():
+        if active_ids is not None and cid not in active_ids:
+            # Кампания отключена (declined) или ещё на модерации (pending): её
+            # материалы на витрине быть не должны, даже если фид их не убрал.
+            skipped += len(camp_rows)
+            not_connected += 1
+            continue
+        if not _is_ru_campaign(camp_rows):
+            skipped += len(camp_rows)
+            continue
+        rows_ru = [r for r in camp_rows if _is_ru_row(r)]
+        skipped += len(camp_rows) - len(rows_ru)
+        if not rows_ru:
+            continue
+        first = camp_rows[0]
+        brand = _brand_name(first.get("advcampaign_name") or "")
+        site = (first.get("site") or "").strip()
+        domain = _feed_domain(site)
+        store = _store_by_domain(site) or _store("admitad", cid, brand or domain or f"camp-{cid}",
+                                                 category=_admitad_bucket(first.get("categories") or ""),
+                                                 website=site)
+        stores[cid] = store.display
+        for r in sorted(_collapse_coupons(rows_ru), key=_coupon_rank, reverse=True):
+            code = _clean_code(r.get("promocode") or "")
+            link = (r.get("gotolink") or r.get("promolink") or "").strip()
+            end = _parse_date(r.get("date_end") or "")
             if end and end < today:
-                skipped += 1; continue
-            camp = c.get("campaign") or {}
-            store = _store("admitad", camp.get("id"), camp.get("name") or "?",
-                           website=camp.get("site_url") or "")
-            code = ""
-            for f in ("code", "promocode", "promo_code"):
-                if c.get(f):
-                    code = str(c[f]); break
-            disc = c.get("discount")
-            p_like = {"discount": "".join(ch for ch in str(disc or "") if ch.isdigit()) or None,
-                      "customer_type": c.get("customer_type"),
-                      "discount_type": "percent" if disc and "%" in str(disc) else "",
-                      "short_name": c.get("short_name"),
-                      # Текст акции нужен для признаков аудитории/многоразовости:
-                      # штатного поля для них в фидах нет.
-                      "description": c.get("description") or c.get("name") or ""}
-            url = c.get("link") or c.get("url") or camp.get("site_url") or ""
-            # /coupons/ не отдаёт ни код, ни трекинговую ссылку — её даёт
-            # только генерация deeplink (scope links приложению не выдан).
-            # Без неё карточка не публикуется: вести «партнёрскую» кнопку
-            # просто на сайт магазина нельзя.
-            tracked = bool(code or c.get("link") or c.get("url"))
-            if _promo("admitad", c.get("id"), store, c.get("short_name") or c.get("description") or c.get("name"),
-                      code, p_like, url, active=tracked):
+                # Фид обновляется не мгновенно: вчерашняя акция не должна жить на витрине.
+                skipped += 1
+                continue
+            types = (r.get("types") or "").lower()
+            # У строк «только бесплатная доставка» скидки нет: Admitad кладёт в
+            # discount мусор («99%»), который на витрине выглядел бы как «−99%».
+            if "free delivery" in types and "order discount" not in types:
+                value, kind = 0, ""
+            else:
+                value, kind = _feed_disc(r.get("discount"))
+            text = f"{r.get('name') or ''} {r.get('description') or ''}"
+            title = " ".join((r.get("name") or "").split())
+            # «1%» Admitad ставит там, где скидки в процентах нет («Месяц пользования
+            # в подарок»). Верим тексту акции: если своей цифры в нём нет — снимаем
+            # число и подпись, иначе витрина врёт про размер скидки.
+            if kind == "percent" and value <= 1:
+                t_value, t_kind = _deal(text)
+                value, kind = (t_value, t_kind) if t_value else (0, "")
+            if not re.search(r"[А-Яа-яЁёA-Za-z]", title):
+                # В name попадают и служебные строки («-05») — карточка с таким
+                # заголовком выглядит сломанной.
+                skipped += 1
+                continue
+            if not code and not value and not _LAND_BENEFIT.search(text):
+                # Ни кода, ни числа — значит вся ценность в тексте. Если её там нет,
+                # это не скидка, а анонс («Рем Дигга возвращается в Казань»,
+                # «Программа лояльности для стилистов»): такую карточку не публикуем.
+                skipped += 1
+                continue
+            key = (store.pk, code.lower(), value, kind, title.lower())
+            if not link or key in seen_cards:
+                skipped += 1
+                continue
+            if (code and (store.pk, code.lower()) in taken_codes) or (store.pk, title.lower()) in seen_titles:
+                skipped += 1
+                continue
+            seen_cards.add(key)
+            seen_titles.add((store.pk, title.lower()))
+            if code:
+                taken_codes.add((store.pk, code.lower()))
+            p_like = {
+                "discount": value or None, "discount_type": kind,
+                # Подпись без числа: у Admitad вид акции («Free delivery»,
+                # «Gift for an order») честнее, чем придуманная «Скидка».
+                "short_name": _feed_label(r, value), "name": title,
+                "description": r.get("description") or "",
+                "date_start": r.get("date_start") or "", "date_end": r.get("date_end") or "",
+                "customer_type": (r.get("customer_type") or "").strip().lower(),
+            }
+            if _promo("admitad", f"cp{r['id']}", store, r.get("name") or "", code, p_like, link):
                 created += 1
             else:
                 updated += 1
-        offset += len(batch)
-        if not batch or offset >= (data.get("_meta") or {}).get("count", 0):
-            break
-    return {"created": created, "updated": updated, "skipped": skipped}
+            live_ids.add(f"cp{r['id']}")
+            if len([k for k in seen_cards if k[0] == store.pk]) >= per_campaign:
+                break
+    # Протухшие в фиде (или выпавшие за лимит/фильтр) — выключаем локально.
+    Promo.objects.filter(source="admitad", is_active=True).exclude(external_id__in=live_ids).update(is_active=False)
+    return {"rows": len(rows), "campaigns": len(by_camp), "not_connected": not_connected,
+            "stores": len(stores), "created": created, "updated": updated, "skipped": skipped}

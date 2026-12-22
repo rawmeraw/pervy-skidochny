@@ -109,8 +109,12 @@ def promo_list(request):
             F("date_end").asc(nulls_last=True),
             "id",
         )
-    items = [promo_dict(p) for p in qs[:500]]
-    return Response({"count": len(items), "items": items})
+    # Витрина грузит список целиком и фильтрует на клиенте, поэтому сервер
+    # отдаёт всё активное. Кап — страховка от неограниченного роста фидов
+    # (каждая карточка ~0.8 КБ gzip), count при этом всегда настоящий.
+    total = qs.count()
+    items = [promo_dict(p) for p in qs[:2000]]
+    return Response({"count": total, "returned": len(items), "items": items})
 
 
 @api_view(["GET"])
